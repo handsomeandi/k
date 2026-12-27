@@ -108,17 +108,27 @@
       flex-direction: column;
       align-items: center;
       gap: 13px;
-      pointer-events: auto;
+      pointer-events: none;
     }
 
     .btn-row {
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 14px;
+      gap: 12px;
+      pointer-events: none;
+    }
+
+    .dl-slot {
+      width: 46px;
+      height: 46px;
+      display: inline-block;
+      pointer-events: none;
+      flex-shrink: 0;
     }
 
     .ctrl-btn {
+      pointer-events: auto;
       appearance: none;
       border-radius: 999px;
       background: rgba(206, 202, 194, 0.40);
@@ -302,6 +312,8 @@
             <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
           </svg>
         </button>
+
+        <span id="dlSlot" class="dl-slot" aria-hidden="true"></span>
       </div>
 
       <div id="knotDots" class="knot-dots" aria-hidden="true"></div>
@@ -476,6 +488,7 @@
     const resetBtn = document.getElementById("resetBtn");
     const musicBtn = document.getElementById("musicBtn");
     const musicIcon = document.getElementById("musicIcon");
+    const dlSlot = document.getElementById("dlSlot");
     const knotDotsEl = document.getElementById("knotDots");
     const player = document.getElementById("player");
     const jingleAudio = document.getElementById("jingleAudio");
@@ -2784,8 +2797,54 @@
     let titleNeedleZones = [];
     let downloadIconStitches = [];
     let downloadCheckStitches = [];
-    const DL_X = 482;
-    const DL_Y = 378;
+    let DL_X = 415;
+    let DL_Y = 438;
+
+    function buildDownloadStitchesAt(cx, cy) {
+      const prevCinch = downloadIconStitches.map((s) => s.cinch);
+      const prevHole = downloadIconStitches.map((s) => s.entryHole);
+      DL_X = cx;
+      DL_Y = cy;
+      // Scale delicately in scene units so the stitched icon looks the exact right visual size on BOTH desktop & tall phones!
+      const sc = Math.max(0.85, Math.min(1.42, 1.35 / Math.max(0.55, baseScale)));
+      const dlSt = (ox0, oy0, ox1, oy1, w = 2.5, idx = -1) => ({
+        ax: cx + ox0 * sc, ay: cy + oy0 * sc,
+        cx: cx + (ox0 + ox1) * 0.5 * sc, cy: cy + (oy0 + oy1) * 0.5 * sc,
+        bx: cx + ox1 * sc, by: cy + oy1 * sc,
+        w: w * Math.min(1.18, sc),
+        color: "#8f1d24", plyColor: "#5e0f15",
+        hiColor: "rgba(255, 230, 226, 0.34)",
+        shadowColor: "rgba(32, 10, 12, 0.32)",
+        themeIdx: 10, isTiny: true, noHoles: false, layer: 2,
+        side: 1,
+        cinch: (idx >= 0 && prevCinch[idx] !== undefined) ? prevCinch[idx] : (finaleDone ? 1 : 0),
+        entryHole: (idx >= 0 && prevHole[idx] !== undefined) ? prevHole[idx] : (finaleDone ? 1 : 0),
+      });
+      downloadIconStitches = [
+        dlSt(0, -10.5, 0, 3.5, 2.5, 0),
+        dlSt(-6.8, -1.8, 0, 4.8, 2.4, 1),
+        dlSt(6.8, -1.8, 0, 4.8, 2.4, 2),
+        dlSt(-9.8, 4.5, -9.8, 9.8, 2.2, 3),
+        dlSt(-9.8, 9.8, 9.8, 9.8, 2.4, 4),
+        dlSt(9.8, 9.8, 9.8, 4.5, 2.2, 5),
+      ];
+      downloadCheckStitches = [
+        dlSt(-7.5, 0.8, -1.8, 6.8, 2.7),
+        dlSt(-1.8, 6.8, 9.2, -5.8, 2.7),
+      ];
+    }
+
+    function syncDownloadSlotPosition() {
+      if (!dlSlot || !baseScale) return;
+      const r = dlSlot.getBoundingClientRect();
+      if (r.width < 1) return;
+      const sx = r.left + r.width * 0.5;
+      const sy = r.top + r.height * 0.5;
+      // Convert exact bottom-bar slot screen coords into wide-camera (zoom=1.0) scene coords!
+      const cx = (sx - viewAnchorX) / baseScale + BASE_CX;
+      const cy = (sy - viewAnchorY) / baseScale + BASE_CY;
+      buildDownloadStitchesAt(cx, cy);
+    }
 
     function quadPt(x0, y0, cx, cy, x1, y1, t) {
       const mt = 1 - t;
@@ -2922,28 +2981,8 @@
         ...makeQuadStitches(329.5, 155.2, 335.5, 155.5, 341.5, 155.8, 1, silSt),
       ];
 
-      // Hand-Embroidered Crimson Download Icon right on the raw linen beside the bottom-right of the cat!
-      // NO CSS button box — purely 6 crimson cotton-floss stitches sewn LIVE by a real needle at the end of the Finale!
-      const dlSt = (ax, ay, bx, by, w = 2.7) => ({
-        ax, ay, cx: (ax + bx) * 0.5, cy: (ay + by) * 0.5, bx, by,
-        w, color: "#8f1d24", plyColor: "#5e0f15",
-        hiColor: "rgba(255, 230, 226, 0.32)",
-        shadowColor: "rgba(32, 10, 12, 0.34)",
-        themeIdx: 10, isTiny: true, noHoles: false, layer: 2,
-        side: 1, cinch: 0, entryHole: 0,
-      });
-      downloadIconStitches = [
-        dlSt(DL_X, DL_Y - 12, DL_X, DL_Y + 4, 2.8),          // downward arrow shaft
-        dlSt(DL_X - 7.5, DL_Y - 2, DL_X, DL_Y + 5.5, 2.7),   // left arrowhead
-        dlSt(DL_X + 7.5, DL_Y - 2, DL_X, DL_Y + 5.5, 2.7),   // right arrowhead
-        dlSt(DL_X - 11, DL_Y + 5, DL_X - 11, DL_Y + 11, 2.5),// left tray arm
-        dlSt(DL_X - 11, DL_Y + 11, DL_X + 11, DL_Y + 11, 2.7),// tray base
-        dlSt(DL_X + 11, DL_Y + 11, DL_X + 11, DL_Y + 5, 2.5),// right tray arm
-      ];
-      downloadCheckStitches = [
-        dlSt(DL_X - 8, DL_Y + 1, DL_X - 2, DL_Y + 7.5, 3.0),
-        dlSt(DL_X - 2, DL_Y + 7.5, DL_X + 10, DL_Y - 6.5, 3.0),
-      ];
+      // Hand-Embroidered Crimson Download Icon positioned dynamically right next to the bottom buttons (zero CSS box, sewn live by needle!)
+      buildDownloadStitchesAt(DL_X, DL_Y);
 
       // 6 calm focused Finale needles (pure clean linen — ZERO static cluttered corner dots/snowflakes!)
       catFinaleJobs = [
@@ -3890,6 +3929,7 @@
       const cPt = toScreen(232, 245);
       centerPlay.style.left = `${cPt.x.toFixed(1)}px`;
       centerPlay.style.top = `${cPt.y.toFixed(1)}px`;
+      syncDownloadSlotPosition();
     }
 
     function updateCamera(dtMs, playing, activeRatio) {
@@ -5050,8 +5090,9 @@
       const pt = screenToScene(clientX, clientY);
 
       if (finaleDone) {
-        // 1. Hand-Embroidered Crimson Download Icon directly on the raw linen!
-        if (Math.hypot(pt.x - DL_X, pt.y - DL_Y) <= 32) {
+        // 1. Hand-Embroidered Crimson Download Icon directly on the raw linen beside the bottom buttons!
+        const dlHitR = Math.max(30, 32 / Math.max(0.55, baseScale));
+        if (Math.hypot(pt.x - DL_X, pt.y - DL_Y) <= dlHitR) {
           savePressT = 1.0;
           saveCheckTimer = 1.9;
           playSleighChime(false);
