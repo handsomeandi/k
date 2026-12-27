@@ -207,6 +207,54 @@
       transform: scale(1.36);
       box-shadow: 0 0 0 4px rgba(148, 31, 37, 0.18);
     }
+
+    /* Clean zero-text fullscreen photo preview fallback (long-press -> Save to Photos on WebViews without Share API!) */
+    .wall-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(24, 21, 18, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      pointer-events: auto;
+      touch-action: auto;
+    }
+
+    .wall-overlay.open {
+      display: flex;
+    }
+
+    .wall-overlay img {
+      max-width: 92vw;
+      max-height: 86vh;
+      border-radius: 14px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      user-select: auto;
+      -webkit-user-select: auto;
+      -webkit-touch-callout: default;
+    }
+
+    .wall-close {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top));
+      right: 16px;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 2px dashed rgba(245, 240, 232, 0.78);
+      background: rgba(28, 24, 21, 0.65);
+      color: #f5f0e8;
+      font-size: 22px;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
   </style>
 </head>
 <body>
@@ -258,6 +306,11 @@
 
       <div id="knotDots" class="knot-dots" aria-hidden="true"></div>
     </div>
+  </div>
+
+  <div id="wallOverlay" class="wall-overlay" role="dialog" aria-modal="true">
+    <button id="wallClose" class="wall-close" type="button" aria-label="Close">×</button>
+    <img id="wallImg" alt="" />
   </div>
 
   <audio id="player" preload="auto" playsinline></audio>
@@ -3631,9 +3684,25 @@
     }
 
     // =========================================================================
-    // 7C. HIGH-RES LOCKSCREEN KEEPSAKE PNG EXPORTER (Zero UI, Clean Top Clock Margin!)
+    // 7C. HIGH-RES LOCKSCREEN KEEPSAKE PHOTO EXPORTER (Saves straight to Phone Gallery via Share Sheet!)
+    //     - Pre-renders crisp 1170x2532 JPEG (~850KB) the moment Finale finishes so tapping ↓
+    //       triggers navigator.share({ files }) SYNCHRONOUSLY inside iOS Safari's gesture window!
+    //     - On iOS/Android: opens native Share Sheet -> "Сохранить изображение" straight into Фото!
+    //     - Fallback on in-app WebViews (Telegram etc.): opens clean fullscreen <img> for long-press Save!
+    //     - On Desktop: downloads crisp JPEG directly!
     // =========================================================================
-    function exportEmbroideryWallpaper() {
+    let cachedWallBlob = null;
+    let cachedWallFile = null;
+    let cachedWallUrl = null;
+    const wallOverlay = document.getElementById("wallOverlay");
+    const wallImg = document.getElementById("wallImg");
+    const wallClose = document.getElementById("wallClose");
+    wallClose.addEventListener("click", () => wallOverlay.classList.remove("open"));
+    wallOverlay.addEventListener("click", (e) => {
+      if (e.target === wallOverlay) wallOverlay.classList.remove("open");
+    });
+
+    function renderWallpaperCanvas() {
       const W = 1170;
       const H = 2532;
       const off = document.createElement("canvas");
@@ -3701,7 +3770,7 @@
       // All 11 French-knot stars (underneath hat & headband!)
       segmentData.forEach((d) => drawFrenchKnot(g, d.knot, false, 0));
 
-      // All 3 passes of Anya-cat + Santa hat + snowflakes + gold French knots + crimson satin heart
+      // All 3 passes of Anya-cat + Santa hat + open eyes
       for (let pass = 1; pass <= 3; pass++) {
         for (const job of catFinaleJobs) {
           for (const st of job.stitches) {
@@ -3721,19 +3790,84 @@
       }
 
       g.restore();
+      return off;
+    }
 
-      // Trigger crisp PNG keepsake download
+    function prepareWallpaperCache() {
+      if (cachedWallFile || !linenReady) return;
+      try {
+        const off = renderWallpaperCanvas();
+        off.toBlob((blob) => {
+          if (!blob) return;
+          cachedWallBlob = blob;
+          try {
+            cachedWallFile = new File([blob], "anya-cat-embroidery.jpg", { type: "image/jpeg" });
+          } catch (_) {
+            cachedWallFile = null;
+          }
+          if (cachedWallUrl) URL.revokeObjectURL(cachedWallUrl);
+          cachedWallUrl = URL.createObjectURL(blob);
+        }, "image/jpeg", 0.94);
+      } catch (_) {}
+    }
+
+    function openWallpaperPreview(blobOrUrl) {
+      const srcUrl = typeof blobOrUrl === "string" ? blobOrUrl : URL.createObjectURL(blobOrUrl);
+      wallImg.src = srcUrl;
+      wallOverlay.classList.add("open");
+    }
+
+    function triggerDesktopDownload(blob) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "anya-cat-embroidery.jpg";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+
+    function exportEmbroideryWallpaper() {
+      const isTouchDevice = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+
+      // FAST SYNCHRONOUS PATH FOR MOBILE (uses pre-cached File so iOS Safari Share Sheet -> "Сохранить изображение" works 100%!)
+      if (isTouchDevice && cachedWallFile && navigator.share && navigator.canShare && navigator.canShare({ files: [cachedWallFile] })) {
+        navigator.share({ files: [cachedWallFile] }).catch((err) => {
+          if (err && err.name === "AbortError") return;
+          if (cachedWallUrl) openWallpaperPreview(cachedWallUrl);
+        });
+        return;
+      }
+
+      // If cached blob already exists on mobile without Share API (e.g. Telegram WebView) -> open clean fullscreen photo for long-press Save to Photos!
+      if (isTouchDevice && cachedWallUrl) {
+        openWallpaperPreview(cachedWallUrl);
+        return;
+      }
+
+      // Fallback / Desktop: render fresh & deliver cleanly
+      const off = renderWallpaperCanvas();
       off.toBlob((blob) => {
         if (!blob) return;
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "anya-cat-embroidery.png";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 4000);
-      }, "image/png");
+        cachedWallBlob = blob;
+        try { cachedWallFile = new File([blob], "anya-cat-embroidery.jpg", { type: "image/jpeg" }); } catch (_) {}
+        if (cachedWallUrl) URL.revokeObjectURL(cachedWallUrl);
+        cachedWallUrl = URL.createObjectURL(blob);
+
+        if (isTouchDevice) {
+          if (cachedWallFile && navigator.share && navigator.canShare && navigator.canShare({ files: [cachedWallFile] })) {
+            navigator.share({ files: [cachedWallFile] }).catch((err) => {
+              if (err && err.name === "AbortError") return;
+              openWallpaperPreview(cachedWallUrl);
+            });
+          } else {
+            openWallpaperPreview(cachedWallUrl);
+          }
+        } else {
+          triggerDesktopDownload(blob);
+        }
+      }, "image/jpeg", 0.94);
     }
 
     function resize() {
@@ -4093,6 +4227,7 @@
           // STAGE 3: 1 CALM CRIMSON NEEDLE glides down beside the curled cat and embroiders the clickable Download Icon stitch-by-stitch onto the raw linen!
           completeCatFinaleInstant();
           titleNeedleZones.forEach((z) => z.stitches.forEach((s) => { s.cinch = 1; s.entryHole = 1; }));
+          if (!cachedWallFile) prepareWallpaperCache();
           const dlMs = el - (T_CAT_FINALE + T_TITLE_FINALE);
           const msPerDl = 580;
           const exact = dlMs / msPerDl;
@@ -4132,6 +4267,7 @@
           downloadIconStitches.forEach((s) => { s.cinch = 1; s.entryHole = 1; });
           isFinaleRunning = false;
           finaleDone = true;
+          setTimeout(prepareWallpaperCache, 180);
           updateControls();
           // Rest crimson needle delicately pinned beside the finished ♥ heart
           activeNeedleDraws.push(() => renderPhysicalStitch(ctx, {
